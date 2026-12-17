@@ -258,9 +258,57 @@ function win(){
   if(n===100){end();last_msg='تبریک! هر ۱۰۰ مرحله را فتح کردی';menu();return}
   L=n+1;kc=0;won=false;goal=12+(L*.6|0);data.world=((L-1)/10|0)%3;level=1+(L-1)/12;hm=1+(L-1)/40;nextBoss=L%5?Infinity:t+8;foes=[];shots=[];boss=null;banner=2.5;p.safe=2.5;beep(1000,.6,'sine',.1);
 }
-try{Object.assign(data,JSON.parse(localStorage.getItem('neon2')));data.best=Math.max(data.best,+localStorage.getItem('neonBest')||0)}catch(e){}
-const save=()=>{try{localStorage.setItem('neon2',JSON.stringify(data))}catch(e){}};
-let playerName='';try{playerName=(localStorage.getItem('neonPlayerName')||'').trim()}catch(e){}
+// ذخیره‌سازی مخصوص اجرای APK/WebView: دو نسخهٔ پشتیبان چرخشی در کنار ذخیرهٔ اصلی.
+// هنگام آپدیت APK با package name و امضای یکسان، داده‌های برنامه حفظ می‌شوند.
+let playerName='';
+try{playerName=(localStorage.getItem('neonPlayerName')||'').trim()}catch(e){}
+const SAVE_KEYS=['neon2','neonAutoBackup','neonAutoBackup2'];
+function validSave(obj){return !!(obj&&typeof obj==='object'&&!Array.isArray(obj)&&obj.app==='toofan-neon'&&obj.data&&typeof obj.data==='object'&&!Array.isArray(obj.data))}
+function readSave(key){try{const v=JSON.parse(localStorage.getItem(key)||'null');if(key==='neon2')return v&&typeof v==='object'&&!Array.isArray(v)?{data:v,time:+localStorage.getItem('neonSaveTime')||0,playerName:''}:null;return validSave(v)?{data:v.data,time:+v.savedAt||0,playerName:String(v.playerName||'')}:null}catch(e){return null}}
+try{
+  const main=readSave('neon2'),b1=readSave('neonAutoBackup'),b2=readSave('neonAutoBackup2');
+  // ذخیرهٔ اصلی اولویت دارد؛ فقط اگر پشتیبان جدیدتر باشد یا اصلی خراب/مفقود باشد بازیابی می‌کنیم.
+  const candidates=[main,b1,b2].filter(Boolean).sort((a,b)=>b.time-a.time);
+  const chosen=candidates[0];
+  if(chosen){Object.assign(data,chosen.data);if(chosen.playerName)playerName=chosen.playerName.slice(0,18);}
+  data.best=Math.max(+data.best||0,+localStorage.getItem('neonBest')||0);
+}catch(e){}
+const save=()=>{try{
+  const serialized=JSON.stringify(data),now=Date.now();
+  const previous=localStorage.getItem('neonAutoBackup');
+  localStorage.setItem('neon2',serialized);
+  localStorage.setItem('neonSaveVersion','3');
+  localStorage.setItem('neonSaveTime',String(now));
+  // پشتیبان دوم، نسخهٔ قبلی را نگه می‌دارد تا خرابی یک نوشتن باعث از دست رفتن همه‌چیز نشود.
+  if(previous)localStorage.setItem('neonAutoBackup2',previous);
+  localStorage.setItem('neonAutoBackup',JSON.stringify({app:'toofan-neon',format:3,savedAt:now,data,playerName:(typeof playerName==='string'?playerName:'')}));
+}catch(e){}}
+// قبل از رفتن برنامه به پس‌زمینه یا بسته‌شدن Activity، آخرین تغییرات را ثبت کن.
+window.addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')save()});
+window.addEventListener('beforeunload',save);
+setInterval(save,15000);
+function exportSave(){
+  save();
+  const payload={app:'toofan-neon',format:2,exportedAt:new Date().toISOString(),data,playerName};
+  try{localStorage.setItem('neonAutoBackup',JSON.stringify(payload))}catch(e){}
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='toofan-neon-backup.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+function importSave(file){
+  if(!file)return;
+  const reader=new FileReader();reader.onload=()=>{
+    try{
+      const pack=JSON.parse(reader.result);
+      if(!pack||pack.app!=='toofan-neon'||!pack.data||typeof pack.data!=='object'||Array.isArray(pack.data))throw Error('invalid');
+      const fresh={coins:0,best:0,ship:0,own:[0],up:{},wpn:0,wown:[0],world:0,open:0,day:'',m:[0,0,0],done:[],mode:0,stage:1,sel:1,tk:0,tb:0,ach:[],trail:'',trails:[],tut:0,sfx:1,music:1,sens:1.3,stars:{},skin:0,skins:[0]};
+      Object.assign(fresh,pack.data);data=fresh;
+      playerName=String(pack.playerName||'').trim().replace(/[<>]/g,'').slice(0,18);
+      save();try{localStorage.setItem('neonPlayerName',playerName);localStorage.setItem('neonAutoBackup',JSON.stringify({app:'toofan-neon',format:2,data,playerName}))}catch(e){}
+      alert('اطلاعات بازیابی شد و از این به بعد خودکار نگهداری می‌شود.');menu();
+    }catch(e){alert('این فایل پشتیبان طوفان نئون معتبر نیست.');}
+  };reader.readAsText(file);
+}
 function askPlayerName(){
   if(document.querySelector('.name-shade'))return;
   const shade=el('div','name-shade'),panel=el('div','name-panel');
@@ -384,6 +432,13 @@ function menu(){
     page.append(el('h2','','تنظیمات'));
     for(const[k,n]of[['sfx','صدای افکت'],['music','موسیقی']])card(n,data[k]?'روشن':'خاموش',data[k]?'خاموش کن':'روشن کن',false,()=>{data[k]=data[k]?0:1;save();menu()});
     [['کند',1],['معمولی',1.3],['سریع',1.8]].forEach(([n,v])=>card('حساسیت: '+n,'سرعت حرکت سفینه',data.sens===v?'انتخاب شد':'انتخاب',data.sens===v,()=>{data.sens=v;save();menu()},null,data.sens===v));
+    page.append(el('h2','','پشتیبان و انتقال اطلاعات'));
+    page.append(el('p','', 'بازی پیشرفتت را خودکار داخل داده‌های برنامه ذخیره می‌کند و اگر ذخیرهٔ اصلی خراب یا حذف شده باشد، خودش از دو نسخهٔ پشتیبان داخلی بازیابی می‌کند. هنگام آپدیت APK، نسخهٔ جدید را روی نسخهٔ قبلی نصب کن؛ برنامه را حذف نکن.'));
+    const backup=el('button','big','ذخیرهٔ فایل پشتیبان');backup.onclick=exportSave;page.append(backup);
+    const restore=el('button','card','بازیابی فایل پشتیبان');restore.style.width='100%';
+    const picker=el('input');picker.type='file';picker.accept='.json,application/json';picker.hidden=true;picker.onchange=()=>{importSave(picker.files&&picker.files[0]);picker.value=''};
+    restore.onclick=()=>picker.click();page.append(restore,picker);
+    page.append(el('small','', 'پشتیبان خودکار داخل حافظهٔ خصوصی برنامه نگهداری می‌شود. نصب نسخهٔ جدید روی نسخهٔ قبلی با شناسه و امضای یکسان، اطلاعات را نگه می‌دارد. حذف برنامه یا پاک‌کردن داده‌های آن می‌تواند همهٔ ذخیره‌ها را پاک کند؛ برای انتقال به گوشی دیگر از فایل پشتیبان استفاده کن.'));
   }else if(tab==='quest'){
     daily();
     const claimed=data.done.length,completed=MIS.filter((m,i)=>data.m[i]>=m[1]).length;
